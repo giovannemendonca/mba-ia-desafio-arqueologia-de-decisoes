@@ -1,0 +1,62 @@
+@startuml horalis-c3
+!include <C4/C4_Component>
+
+title Horalis, componentes da aplicação Laravel (C3)
+
+Person(equipe, "Equipe da clínica", "Recepção, profissionais e administradores")
+System_Ext(app, "App do paciente", "Aplicativo móvel")
+System_Ext(whatsapp, "WhatsApp Cloud API", "Meta")
+System_Ext(twilio, "Twilio", "Provedor de SMS")
+ContainerDb(db, "Banco de dados", "PostgreSQL", "Schema único com tenant_id")
+ContainerDb(redis, "Redis", "Redis", "Fila, sessões e cache")
+ContainerDb(s3, "Armazenamento de anexos", "Bucket S3", "Anexos dos agendamentos")
+Container(scheduler, "Scheduler", "Laravel schedule:work", "Dispara lembretes:enfileirar a cada 10 minutos")
+
+Container_Boundary(laravel, "Aplicação Laravel (web, worker e scheduler usam a mesma imagem)") {
+    Component(painel, "Controllers do painel", "Laravel controllers e views Blade", "Agenda, agendamentos, pacientes, profissionais, anexos e lista de espera")
+    Component(api, "API v1", "Laravel controllers, routes/api.php", "Login, horários livres e agendamentos do paciente")
+    Component(auth, "Autenticação", "Sessão Laravel e Sanctum", "Sessão para a equipe e token por dispositivo para o paciente (ADR-008)")
+    Component(tenant, "Multi-tenancy", "IdentificarTenant, TenantContext, TenantScope, BelongsToTenant", "Define a clínica da requisição e filtra todo model por tenant_id (ADR-013)")
+    Component(modelos, "Models", "Eloquent", "Agendamento, Paciente, Profissional, Servico, Anexo, Bloqueio, Tenant e outros")
+    Component(disp, "Disponibilidade", "app/Agenda/Disponibilidade", "Calcula horários livres, conflitos e bloqueios")
+    Component(anexos, "Armazenamento de anexos", "app/Anexos/ArmazenamentoAnexos", "Grava no S3 e gera URL temporária (ADR-010)")
+    Component(cripto, "Criptografia", "cast encrypted e HashCpf", "Criptografa CPF e notas clínicas e calcula o hash do CPF (ADR-012)")
+    Component(eventos, "Eventos de agendamento", "AgendamentoStatusAlterado e listeners", "Registra a mudança de status e avisa a lista de espera")
+    Component(enfileirar, "Comando lembretes:enfileirar", "Artisan command", "Seleciona agendamentos e despacha um job por lembrete (ADR-005)")
+    Component(job, "Job EnviarLembreteAgendamento", "Laravel queued job", "Revalida o agendamento, monta a mensagem e envia pelo canal")
+    Component(cadeia, "CanalComFallback e FabricaDeCanais", "app/Lembretes", "Tenta WhatsApp e cai para SMS (ADR-006, ADR-014)")
+    Component(canalwa, "WhatsAppCloud", "Laravel HTTP client", "Envia template pela Graph API")
+    Component(canalsms, "SmsTwilio", "Laravel HTTP client", "Envia SMS pela API REST do Twilio")
+}
+
+Rel(equipe, painel, "Usa", "HTTPS, sessão")
+Rel(app, api, "Chama", "HTTPS, JSON, Bearer token")
+Rel(painel, auth, "Autentica via", "chamada de método")
+Rel(api, auth, "Autentica via", "chamada de método")
+Rel(painel, tenant, "Executa sob", "middleware")
+Rel(api, tenant, "Executa sob", "middleware")
+Rel(painel, modelos, "Lê e grava", "Eloquent")
+Rel(api, modelos, "Lê e grava", "Eloquent")
+Rel(painel, disp, "Consulta horários", "chamada de método")
+Rel(api, disp, "Consulta horários", "chamada de método")
+Rel(painel, anexos, "Envia e baixa anexos", "chamada de método")
+Rel(painel, eventos, "Dispara ao alterar status", "evento Laravel")
+Rel(modelos, tenant, "Filtra por tenant_id", "escopo global")
+Rel(modelos, cripto, "Criptografa e calcula hash", "casts e eventos do model")
+Rel(disp, modelos, "Consulta agendamentos e bloqueios", "Eloquent")
+Rel(modelos, db, "Persiste", "PostgreSQL, TCP 5432")
+Rel(auth, redis, "Guarda a sessão", "Protocolo Redis, TCP 6379")
+Rel(anexos, s3, "Grava e assina URL", "HTTPS, API S3")
+
+Rel(scheduler, enfileirar, "Executa a cada 10 minutos", "schedule:work")
+Rel(enfileirar, modelos, "Seleciona agendamentos do tenant", "Eloquent")
+Rel(enfileirar, redis, "Despacha job e usa trava de cache", "Protocolo Redis, TCP 6379")
+Rel(redis, job, "Entrega o job da fila notificacoes", "Protocolo Redis, TCP 6379")
+Rel(job, cadeia, "Envia a mensagem", "interface CanalLembrete")
+Rel(cadeia, canalwa, "Tenta primeiro", "chamada de método")
+Rel(cadeia, canalsms, "Fallback", "chamada de método")
+Rel(canalwa, whatsapp, "Envia mensagem de template", "HTTPS, Graph API")
+Rel(canalsms, twilio, "Envia SMS", "HTTPS, API REST")
+
+LAYOUT_WITH_LEGEND()
+@enduml
